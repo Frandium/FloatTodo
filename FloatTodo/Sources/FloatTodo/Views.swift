@@ -225,7 +225,8 @@ struct RootView: View {
                                 ) { store.toggleDone(item.id) },
                                 onSwipeLeft: SwipeAction(
                                     title: "删除", systemImage: "trash", color: .red
-                                ) { store.purge(item.id) }
+                                ) { store.purge(item.id) },
+                                exitStyle: store.data.settings.swipeExitStyle
                             )
                         }
                     }
@@ -323,6 +324,20 @@ struct RootView: View {
                             store.saveNow()
                         }
                     ))
+                    Menu("滑动消失动画") {
+                        ForEach(SwipeExitStyle.allCases) { style in
+                            Button {
+                                store.data.settings.swipeExitStyle = style.rawValue
+                                store.saveNow()
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: store.data.settings.swipeExitStyle == style.rawValue
+                                          ? "checkmark" : "circle")
+                                    Text(style.label)
+                                }
+                            }
+                        }
+                    }
                     Divider().padding(.vertical, 3)
                     Button("撤销上一步") { store.undo(); showMoreMenu = false }
                         .disabled(!store.canUndo)
@@ -1149,7 +1164,8 @@ struct CompletedView: View {
                         ) { store.purge(item.id) },
                         onSwipeLeft: SwipeAction(
                             title: "回列表", systemImage: "arrow.uturn.backward", color: .green
-                        ) { store.toggleDone(item.id) }
+                        ) { store.toggleDone(item.id) },
+                        exitStyle: store.data.settings.swipeExitStyle
                     )
                     .frame(height: 34)
                 }

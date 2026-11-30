@@ -14,6 +14,11 @@ struct SwipeAction {
     let systemImage: String
     let color: Color
     let action: () -> Void
+
+    var nsColor: NSColor {
+        guard let cg = color.cgColor else { return .systemGreen }
+        return NSColor(cgColor: cg) ?? .systemGreen
+    }
 }
 
 private struct SwipeZone: View {
@@ -38,6 +43,7 @@ private struct SwipeZone: View {
 final class SwipeHostScrollView: NSScrollView {
     private var userEngaged = false
     private var isCentering = false
+    private(set) var isExiting = false
 
     override var intrinsicContentSize: NSSize {
         NSSize(width: NSScrollView.noIntrinsicMetric, height: swipeRowHeight)
@@ -58,7 +64,7 @@ final class SwipeHostScrollView: NSScrollView {
     }
 
     private func centerIfNeeded() {
-        guard !userEngaged, !isCentering, contentView.bounds.width > 0 else { return }
+        guard !isExiting, !userEngaged, !isCentering, contentView.bounds.width > 0 else { return }
         if abs(contentView.bounds.origin.x - swipeZoneWidth) > 0.5 {
             isCentering = true
             contentView.bounds.origin.x = swipeZoneWidth
@@ -69,14 +75,17 @@ final class SwipeHostScrollView: NSScrollView {
     /// 回到中间并清除「用户已划过」标记
     func resetToCenter() {
         userEngaged = false
+        isExiting = false
         isCentering = true
         contentView.bounds.origin.x = swipeZoneWidth
         isCentering = false
     }
 
     func markUserEngaged() { userEngaged = true }
+    func markExiting() { isExiting = true }
 
     override func scrollWheel(with event: NSEvent) {
+        guard !isExiting else { return }
         if abs(event.deltaX) > 0.1, abs(event.deltaX) >= abs(event.deltaY) {
             userEngaged = true
         }
@@ -93,6 +102,8 @@ struct SwipeContainer: NSViewRepresentable {
     let resetKey: String
     let onSwipeRight: SwipeAction
     let onSwipeLeft: SwipeAction
+    /// 滑到底后的消失动画，对应 Settings.swipeExitStyle 的 rawValue
+    let exitStyle: String
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -125,15 +136,17 @@ struct SwipeContainer: NSViewRepresentable {
 
         context.coordinator.resetKey = resetKey
         context.coordinator.configure(scroll: scroll, hosting: hosting,
-                                      left: onSwipeRight.action, right: onSwipeLeft.action)
+                                      left: onSwipeRight, right: onSwipeLeft,
+                                      exitStyle: exitStyle)
         return scroll
     }
 
     func updateNSView(_ scroll: SwipeHostScrollView, context: Context) {
         // 数据变化时同步 SwiftUI 内容，否则会显示旧的标题/项目色
         context.coordinator.hosting?.rootView = buildRoot(in: self)
-        context.coordinator.leftAction = onSwipeRight.action
-        context.coordinator.rightAction = onSwipeLeft.action
+        context.coordinator.leftAction = onSwipeRight
+        context.coordinator.rightAction = onSwipeLeft
+        context.coordinator.exitStyle = exitStyle
         if context.coordinator.resetKey != resetKey {
             context.coordinator.resetKey = resetKey
             scroll.resetToCenter()
@@ -157,18 +170,20 @@ struct SwipeContainer: NSViewRepresentable {
         weak var scroll: SwipeHostScrollView?
         weak var hosting: NSHostingView<AnyView>?
         var resetKey = ""
+        var exitStyle = "slideOut"
         /// item 往右动（露出左区）
-        var leftAction: (() -> Void)?
+        var leftAction: SwipeAction?
         /// item 往左动（露出右区）
-        var rightAction: (() -> Void)?
+        var rightAction: SwipeAction?
         private var endObserver: NSObjectProtocol?
 
         func configure(scroll: SwipeHostScrollView, hosting: NSHostingView<AnyView>,
-                       left: @escaping () -> Void, right: @escaping () -> Void) {
+                       left: SwipeAction, right: SwipeAction, exitStyle: String) {
             self.scroll = scroll
             self.hosting = hosting
             self.leftAction = left
             self.rightAction = right
+            self.exitStyle = exitStyle
             endObserver = NotificationCenter.default.addObserver(
                 forName: NSScrollView.didEndLiveScrollNotification,
                 object: scroll, queue: .main
@@ -176,20 +191,85 @@ struct SwipeContainer: NSViewRepresentable {
         }
 
         private func handleScrollEnd() {
-            guard let scroll else { return }
+            guard let scroll, !scroll.isExiting else { return }
             let x = scroll.contentView.bounds.origin.x
             if x <= swipeCommitInset {
-                // 先归位再执行动作：即使视图被复用也不会露出动作区
-                scroll.resetToCenter()
-                leftAction?()
+                commit(scroll, isLeft: true)
             } else if x >= swipeZoneWidth * 2 - swipeCommitInset {
-                scroll.resetToCenter()
-                rightAction?()
+                commit(scroll, isLeft: false)
             } else {
                 NSAnimationContext.runAnimationGroup { ctx in
                     ctx.duration = 0.2
                     scroll.contentView.animator().bounds.origin.x = swipeZoneWidth
                 }
+            }
+        }
+
+        /// 播放消失动画，结束后再改数据（让 item 真正离开列表）
+        private func commit(_ scroll: SwipeHostScrollView, isLeft: Bool) {
+            scroll.markExiting()
+            let action = isLeft ? leftAction : rightAction
+            let color = isLeft ? leftAction?.nsColor ?? .systemGreen
+                               : rightAction?.nsColor ?? .systemRed
+            let finish: () -> Void = {
+                withAnimation(.easeOut(duration: 0.18)) {
+                    action?.action()
+                }
+            }
+
+            switch exitStyle {
+            case "fadeOut":
+                // 原地淡出：先弹回中间，同时整行淡出
+                NSAnimationContext.runAnimationGroup({ ctx in
+                    ctx.duration = 0.24
+                    ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                    scroll.contentView.animator().bounds.origin.x = swipeZoneWidth
+                    scroll.animator().alphaValue = 0
+                }, completionHandler: finish)
+
+            case "bounce":
+                // 弹性回弹：带轻微过冲地弹回中间，再淡出
+                NSAnimationContext.runAnimationGroup { ctx in
+                    ctx.duration = 0.28
+                    ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1.35, 0.35, 1)
+                    scroll.contentView.animator().bounds.origin.x = swipeZoneWidth
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
+                    NSAnimationContext.runAnimationGroup({ ctx in
+                        ctx.duration = 0.14
+                        scroll.animator().alphaValue = 0
+                    }, completionHandler: finish)
+                }
+
+            case "wipe":
+                // 色块擦除：动作色从露出的那一侧横向铺满整行
+                let overlay = NSView()
+                overlay.wantsLayer = true
+                overlay.layer?.backgroundColor = color.cgColor
+                overlay.alphaValue = 0.88
+                scroll.addSubview(overlay)
+                let full = scroll.bounds
+                overlay.frame = isLeft
+                    ? NSRect(x: 0, y: 0, width: swipeZoneWidth, height: full.height)
+                    : NSRect(x: full.width - swipeZoneWidth, y: 0,
+                             width: swipeZoneWidth, height: full.height)
+                NSAnimationContext.runAnimationGroup({ ctx in
+                    ctx.duration = 0.26
+                    ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                    overlay.animator().frame = full
+                }, completionHandler: finish)
+
+            default:
+                // 顺势滑出（默认）：沿滑动方向继续滑出视野，同时淡出
+                let target: CGFloat = isLeft
+                    ? -scroll.bounds.width - swipeZoneWidth
+                    : swipeZoneWidth * 2 + scroll.bounds.width
+                NSAnimationContext.runAnimationGroup({ ctx in
+                    ctx.duration = 0.26
+                    ctx.timingFunction = CAMediaTimingFunction(name: .easeIn)
+                    scroll.contentView.animator().bounds.origin.x = target
+                    scroll.animator().alphaValue = 0
+                }, completionHandler: finish)
             }
         }
 

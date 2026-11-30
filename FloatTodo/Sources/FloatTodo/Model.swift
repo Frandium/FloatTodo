@@ -91,6 +91,22 @@ struct TodoItem: Identifiable, Codable, Hashable {
     }
 }
 
+/// 滑动到底后 item 的消失动画
+enum SwipeExitStyle: String, CaseIterable, Identifiable {
+    case slideOut, fadeOut, bounce, wipe
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .slideOut: return "顺势滑出"
+        case .fadeOut: return "原地淡出"
+        case .bounce:  return "弹性回弹"
+        case .wipe:    return "色块擦除"
+        }
+    }
+}
+
 struct Settings: Codable, Hashable {
     var showCompleted: Bool
     var alwaysOnTop: Bool
@@ -98,23 +114,27 @@ struct Settings: Codable, Hashable {
     var panelVisible: Bool
     /// 鼠标不在面板上时半透明（能透出后面的屏幕内容），悬停时恢复不透明
     var idleTranslucent: Bool
+    /// 滑动到底后 item 的消失动画：slideOut / fadeOut / bounce / wipe
+    var swipeExitStyle: String
 
     init(
         showCompleted: Bool = true,
         alwaysOnTop: Bool = true,
         hotKeyEnabled: Bool = true,
         panelVisible: Bool = true,
-        idleTranslucent: Bool = true
+        idleTranslucent: Bool = true,
+        swipeExitStyle: String = "slideOut"
     ) {
         self.showCompleted = showCompleted
         self.alwaysOnTop = alwaysOnTop
         self.hotKeyEnabled = hotKeyEnabled
         self.panelVisible = panelVisible
         self.idleTranslucent = idleTranslucent
+        self.swipeExitStyle = swipeExitStyle
     }
 
     private enum Keys: String, CodingKey {
-        case showCompleted, alwaysOnTop, hotKeyEnabled, panelVisible, idleTranslucent
+        case showCompleted, alwaysOnTop, hotKeyEnabled, panelVisible, idleTranslucent, swipeExitStyle
     }
 
     init(from decoder: Decoder) throws {
@@ -124,6 +144,7 @@ struct Settings: Codable, Hashable {
         hotKeyEnabled = try c.decodeIfPresent(Bool.self, forKey: .hotKeyEnabled) ?? true
         panelVisible = try c.decodeIfPresent(Bool.self, forKey: .panelVisible) ?? true
         idleTranslucent = try c.decodeIfPresent(Bool.self, forKey: .idleTranslucent) ?? true
+        swipeExitStyle = try c.decodeIfPresent(String.self, forKey: .swipeExitStyle) ?? "slideOut"
     }
 }
 
