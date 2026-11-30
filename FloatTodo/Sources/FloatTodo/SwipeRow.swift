@@ -17,7 +17,10 @@ final class SwipeHostScrollView: NSScrollView {
         super.layout()
         if !didSetInitialOffset, contentView.bounds.width > 0 {
             didSetInitialOffset = true
-            contentView.bounds.origin.x = swipeZoneWidth
+            // 等 AppKit 完成本轮 documentView 布局后再设初始偏移，否则会被重置为 0
+            DispatchQueue.main.async { [weak self] in
+                self?.contentView.bounds.origin.x = swipeZoneWidth
+            }
         }
     }
 }
