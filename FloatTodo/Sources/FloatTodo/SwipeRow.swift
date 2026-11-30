@@ -8,6 +8,12 @@ private let swipeRowHeight: CGFloat = 34
 /// 必须滑到距边缘 6pt 内才算「滑到底」，避免误触
 private let swipeCommitInset: CGFloat = 6
 
+/// SwiftUI Color -> AppKit NSColor（带兜底）
+private func appKitColor(_ color: Color, fallback: NSColor = .systemGray) -> NSColor {
+    guard let cg = color.cgColor else { return fallback }
+    return NSColor(cgColor: cg) ?? fallback
+}
+
 /// 一个滑动动作：显示在某一侧，滑到底时执行
 struct SwipeAction {
     let title: String
@@ -119,6 +125,8 @@ struct SwipeContainer: NSViewRepresentable {
     let onSwipeLeft: SwipeAction
     /// 滑到底后的消失动画，对应 Settings.swipeExitStyle 的 rawValue
     let exitStyle: String
+    /// 事项所属项目的颜色，擦除动画里画在左缘竖条上（身份提示）
+    let projectTint: Color
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -152,7 +160,8 @@ struct SwipeContainer: NSViewRepresentable {
         context.coordinator.resetKey = resetKey
         context.coordinator.configure(scroll: scroll, hosting: hosting,
                                       left: onSwipeRight, right: onSwipeLeft,
-                                      exitStyle: exitStyle)
+                                      exitStyle: exitStyle,
+                                      projectTint: appKitColor(projectTint))
         return scroll
     }
 
@@ -162,6 +171,7 @@ struct SwipeContainer: NSViewRepresentable {
         context.coordinator.leftAction = onSwipeRight
         context.coordinator.rightAction = onSwipeLeft
         context.coordinator.exitStyle = exitStyle
+        context.coordinator.projectTint = appKitColor(projectTint)
         if context.coordinator.resetKey != resetKey || scroll.hasExitRemnants {
             context.coordinator.resetKey = resetKey
             scroll.resetToCenter()
@@ -186,6 +196,7 @@ struct SwipeContainer: NSViewRepresentable {
         weak var hosting: NSHostingView<AnyView>?
         var resetKey = ""
         var exitStyle = "slideOut"
+        var projectTint: NSColor = .systemGray
         /// item 往右动（露出左区）
         var leftAction: SwipeAction?
         /// item 往左动（露出右区）
@@ -193,12 +204,14 @@ struct SwipeContainer: NSViewRepresentable {
         private var endObserver: NSObjectProtocol?
 
         func configure(scroll: SwipeHostScrollView, hosting: NSHostingView<AnyView>,
-                       left: SwipeAction, right: SwipeAction, exitStyle: String) {
+                       left: SwipeAction, right: SwipeAction, exitStyle: String,
+                       projectTint: NSColor) {
             self.scroll = scroll
             self.hosting = hosting
             self.leftAction = left
             self.rightAction = right
             self.exitStyle = exitStyle
+            self.projectTint = projectTint
             endObserver = NotificationCenter.default.addObserver(
                 forName: NSScrollView.didEndLiveScrollNotification,
                 object: scroll, queue: .main
@@ -257,26 +270,39 @@ struct SwipeContainer: NSViewRepresentable {
                 }
 
             case "wipe":
-                // 色块擦除：动作色从露出的那一侧横向铺满整行
+                // 操作色主导 + 项目色条：淡操作色从露出的一侧横向铺满整行（表动作），
+                // 左缘保留一条项目色竖条（表身份）；两个视图都带 wipeOverlayID 便于复用前清理。
+                let full = scroll.bounds
                 let overlay = NSView()
                 overlay.identifier = NSUserInterfaceItemIdentifier(
                     SwipeHostScrollView.wipeOverlayID
                 )
                 overlay.wantsLayer = true
-                overlay.layer?.backgroundColor = color.cgColor
-                overlay.alphaValue = 0.88
+                overlay.layer?.backgroundColor = color.withAlphaComponent(0.26).cgColor
                 scroll.addSubview(overlay)
-                let full = scroll.bounds
                 overlay.frame = isLeft
                     ? NSRect(x: 0, y: 0, width: swipeZoneWidth, height: full.height)
                     : NSRect(x: full.width - swipeZoneWidth, y: 0,
                              width: swipeZoneWidth, height: full.height)
+
+                let tintBar = NSView()
+                tintBar.identifier = NSUserInterfaceItemIdentifier(
+                    SwipeHostScrollView.wipeOverlayID
+                )
+                tintBar.wantsLayer = true
+                tintBar.layer?.backgroundColor = projectTint.withAlphaComponent(0.9).cgColor
+                tintBar.layer?.cornerRadius = 1.75
+                tintBar.frame = NSRect(x: 8, y: (full.height - 18) / 2,
+                                       width: 3.5, height: 18)
+                scroll.addSubview(tintBar)
+
                 NSAnimationContext.runAnimationGroup({ ctx in
                     ctx.duration = 0.26
                     ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
                     overlay.animator().frame = full
                 }, completionHandler: {
                     overlay.removeFromSuperview()
+                    tintBar.removeFromSuperview()
                     finish()
                 })
 

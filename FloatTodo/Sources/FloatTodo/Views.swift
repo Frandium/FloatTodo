@@ -226,7 +226,8 @@ struct RootView: View {
                                 onSwipeLeft: SwipeAction(
                                     title: "删除", systemImage: "trash", color: .red
                                 ) { store.purge(item.id) },
-                                exitStyle: store.data.settings.swipeExitStyle
+                                exitStyle: store.data.settings.swipeExitStyle,
+                                projectTint: projectColor(item.projectId, store: store)
                             )
                         }
                     }
@@ -1165,7 +1166,8 @@ struct CompletedView: View {
                         onSwipeLeft: SwipeAction(
                             title: "回列表", systemImage: "arrow.uturn.backward", color: .green
                         ) { store.toggleDone(item.id) },
-                        exitStyle: store.data.settings.swipeExitStyle
+                        exitStyle: store.data.settings.swipeExitStyle,
+                        projectTint: projectColor(item.projectId, store: store)
                     )
                     .frame(height: 34)
                 }
