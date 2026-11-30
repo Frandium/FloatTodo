@@ -1,35 +1,79 @@
 import SwiftUI
 import AppKit
 
-/// 每行左右两侧的完成区宽度
+/// 左右动作区宽度
 private let swipeZoneWidth: CGFloat = 64
+/// 行高
 private let swipeRowHeight: CGFloat = 34
+/// 必须滑到距边缘 6pt 内才算「滑到底」，避免误触
+private let swipeCommitInset: CGFloat = 6
 
-/// 自定义 NSScrollView：初始停在中间（显示 item），横向滚动结束时回调
+/// 一个滑动动作：显示在某一侧，滑到底时执行
+struct SwipeAction {
+    let title: String
+    let systemImage: String
+    let color: Color
+    let action: () -> Void
+}
+
+private struct SwipeZone: View {
+    let action: SwipeAction
+    var body: some View {
+        ZStack {
+            action.color.opacity(0.15)
+            VStack(spacing: 3) {
+                Image(systemName: action.systemImage)
+                    .font(.system(size: 14))
+                Text(action.title)
+                    .font(.system(size: 9))
+            }
+            .foregroundStyle(action.color)
+        }
+        .frame(width: swipeZoneWidth)
+        .contentShape(Rectangle())
+        .onTapGesture { action.action() }
+    }
+}
+
 final class SwipeHostScrollView: NSScrollView {
-    private var didSetInitialOffset = false
+    private var userEngaged = false
+    private var isCentering = false
 
     override var intrinsicContentSize: NSSize {
         NSSize(width: NSScrollView.noIntrinsicMetric, height: swipeRowHeight)
     }
 
+    /// 用户没碰过之前，持续把内容保持在中间。
+    /// 新建行（如从已完成恢复）时 AppKit 会在约束落地后再重置一次 origin，
+    /// 只在首次 layout 设一次不够，要在每次 layout 都强制居中直到用户真的滑动过。
     override func layout() {
         super.layout()
-        if !didSetInitialOffset, contentView.bounds.width > 0 {
-            didSetInitialOffset = true
-            // 等 AppKit 完成本轮 documentView 布局后再设初始偏移，否则会被重置为 0
-            DispatchQueue.main.async { [weak self] in
-                self?.contentView.bounds.origin.x = swipeZoneWidth
-            }
+        guard !userEngaged, !isCentering, contentView.bounds.width > 0 else { return }
+        if abs(contentView.bounds.origin.x - swipeZoneWidth) > 0.5 {
+            isCentering = true
+            contentView.bounds.origin.x = swipeZoneWidth
+            isCentering = false
         }
+    }
+
+    func markUserEngaged() { userEngaged = true }
+
+    override func scrollWheel(with event: NSEvent) {
+        if abs(event.deltaX) > 0.1, abs(event.deltaX) >= abs(event.deltaY) {
+            userEngaged = true
+        }
+        super.scrollWheel(with: event)
     }
 }
 
-/// 把行内容包进一个支持触摸板二指横滑的横向滚动容器。
-/// 中间显示 content，左右滑出完成区；松手越过阈值触发 onComplete，否则弹回中间。
+/// 把行内容包进横向滑动容器：中间是 content，左右各一个动作区。
+/// 手指往右滑露出左侧动作，往左滑露出右侧动作；必须滑到边缘才触发，否则弹回中间。
 struct SwipeContainer: NSViewRepresentable {
     let content: AnyView
-    let onComplete: () -> Void
+    /// 手指往右滑时露出（左侧动作区）
+    let onSwipeRight: SwipeAction
+    /// 手指往左滑时露出（右侧动作区）
+    let onSwipeLeft: SwipeAction
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -42,20 +86,7 @@ struct SwipeContainer: NSViewRepresentable {
         scroll.horizontalScrollElasticity = .none
         scroll.verticalScrollElasticity = .none
 
-        let left = completeZone
-        let right = completeZone
-        let root = AnyView(
-            GeometryReader { geo in
-                HStack(spacing: 0) {
-                    left
-                    content
-                        .frame(width: max(0, geo.size.width - swipeZoneWidth * 2))
-                    right
-                }
-            }
-        )
-
-        let hosting = NSHostingView(rootView: root)
+        let hosting = NSHostingView(rootView: buildRoot(in: self))
         hosting.translatesAutoresizingMaskIntoConstraints = false
 
         let doc = NSView()
@@ -73,59 +104,69 @@ struct SwipeContainer: NSViewRepresentable {
             hosting.widthAnchor.constraint(equalTo: doc.widthAnchor),
         ])
 
-        context.coordinator.attach(scroll, onComplete: onComplete)
+        context.coordinator.configure(scroll: scroll, hosting: hosting,
+                                      left: onSwipeRight.action, right: onSwipeLeft.action)
         return scroll
     }
 
     func updateNSView(_ scroll: SwipeHostScrollView, context: Context) {
-        context.coordinator.onComplete = onComplete
+        // 数据变化时同步 SwiftUI 内容，否则会显示旧的标题/项目色
+        context.coordinator.hosting?.rootView = buildRoot(in: self)
+        context.coordinator.leftAction = onSwipeRight.action
+        context.coordinator.rightAction = onSwipeLeft.action
     }
 
-    private var completeZone: some View {
-        ZStack {
-            Color.green.opacity(0.16)
-            Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: 14))
-                .foregroundStyle(Color.green)
-        }
-        .frame(width: swipeZoneWidth)
-        .contentShape(Rectangle())
-        .onTapGesture { onComplete() }
+    private func buildRoot(in container: SwipeContainer) -> AnyView {
+        AnyView(
+            GeometryReader { geo in
+                HStack(spacing: 0) {
+                    SwipeZone(action: container.onSwipeRight)
+                    container.content
+                        .frame(width: max(0, geo.size.width - swipeZoneWidth * 2))
+                    SwipeZone(action: container.onSwipeLeft)
+                }
+            }
+        )
     }
 
     final class Coordinator: NSObject {
         weak var scroll: SwipeHostScrollView?
-        var onComplete: (() -> Void)?
-        private var observer: NSObjectProtocol?
+        weak var hosting: NSHostingView<AnyView>?
+        /// 手指往右滑（露出左区）
+        var leftAction: (() -> Void)?
+        /// 手指往左滑（露出右区）
+        var rightAction: (() -> Void)?
+        private var endObserver: NSObjectProtocol?
 
-        func attach(_ scroll: SwipeHostScrollView, onComplete: @escaping () -> Void) {
+        func configure(scroll: SwipeHostScrollView, hosting: NSHostingView<AnyView>,
+                       left: @escaping () -> Void, right: @escaping () -> Void) {
             self.scroll = scroll
-            self.onComplete = onComplete
-            observer = NotificationCenter.default.addObserver(
+            self.hosting = hosting
+            self.leftAction = left
+            self.rightAction = right
+            endObserver = NotificationCenter.default.addObserver(
                 forName: NSScrollView.didEndLiveScrollNotification,
-                object: scroll,
-                queue: .main
-            ) { [weak self] _ in
-                self?.handleScrollEnd()
-            }
+                object: scroll, queue: .main
+            ) { [weak self] _ in self?.handleScrollEnd() }
         }
 
         private func handleScrollEnd() {
             guard let scroll else { return }
             let x = scroll.contentView.bounds.origin.x
-            let base = swipeZoneWidth
-            if abs(x - base) > swipeZoneWidth * 0.5 {
-                onComplete?()
+            if x <= swipeCommitInset {
+                leftAction?()
+            } else if x >= swipeZoneWidth * 2 - swipeCommitInset {
+                rightAction?()
             } else {
                 NSAnimationContext.runAnimationGroup { ctx in
                     ctx.duration = 0.2
-                    scroll.contentView.animator().bounds.origin.x = base
+                    scroll.contentView.animator().bounds.origin.x = swipeZoneWidth
                 }
             }
         }
 
         deinit {
-            if let observer { NotificationCenter.default.removeObserver(observer) }
+            if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
         }
     }
 }

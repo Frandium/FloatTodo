@@ -220,11 +220,12 @@ struct RootView: View {
                         ForEach(active) { item in
                             SwipeContainer(
                                 content: AnyView(ItemRow(item: item, store: store)),
-                                onComplete: {
-                                    withAnimation(.easeOut(duration: 0.22)) {
-                                        store.toggleDone(item.id)
-                                    }
-                                }
+                                onSwipeRight: SwipeAction(
+                                    title: "回收站", systemImage: "trash", color: .orange
+                                ) { store.trash(item.id) },
+                                onSwipeLeft: SwipeAction(
+                                    title: "删除", systemImage: "trash", color: .red
+                                ) { store.purge(item.id) }
                             )
                         }
                     }
@@ -1137,34 +1138,28 @@ struct CompletedView: View {
                     .padding(.vertical, 8)
             } else {
                 ForEach(items) { item in
-                    HStack(spacing: 6) {
-                        Button { store.toggleDone(item.id) } label: {
-                            Image(systemName: "checkmark.circle.fill")
-                                .font(.system(size: 13))
-                                .foregroundStyle(projectColor(item.projectId, store: store))
-                        }
-                        .buttonStyle(.plain)
-                        .help("找回（取消完成）")
-
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(item.title)
-                                .font(.system(size: 11))
-                                .strikethrough()
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                            Text(store.projectName(item.projectId))
-                                .font(.system(size: 9))
-                                .foregroundStyle(.tertiary)
-                        }
-                        Spacer()
-                        Button { store.trash(item.id) } label: {
-                            Image(systemName: "trash").font(.system(size: 9))
-                        }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(.secondary)
-                        .help("移到回收站")
-                    }
-                    .padding(.vertical, 3)
+                    SwipeContainer(
+                        content: AnyView(
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(item.title)
+                                    .font(.system(size: 11))
+                                    .strikethrough()
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                Text(store.projectName(item.projectId))
+                                    .font(.system(size: 9))
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        ),
+                        onSwipeRight: SwipeAction(
+                            title: "删除", systemImage: "trash", color: .red
+                        ) { store.purge(item.id) },
+                        onSwipeLeft: SwipeAction(
+                            title: "回列表", systemImage: "arrow.uturn.backward", color: .green
+                        ) { store.toggleDone(item.id) }
+                    )
+                    .frame(height: 34)
                 }
             }
         }
@@ -1193,26 +1188,24 @@ struct TrashView: View {
                     .padding(.vertical, 8)
             } else {
                 ForEach(store.trashedItems()) { item in
-                    HStack(spacing: 6) {
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(item.title).font(.system(size: 11)).lineLimit(1)
-                            Text(store.projectName(item.projectId))
-                                .font(.system(size: 9))
-                                .foregroundStyle(.tertiary)
-                        }
-                        Spacer()
-                        Button("恢复") { store.untrash(item.id) }
-                            .buttonStyle(.plain)
-                            .foregroundStyle(Theme.accent)
-                            .font(.system(size: 10))
-                        Button { store.purge(item.id) } label: {
-                            Image(systemName: "xmark").font(.system(size: 9))
-                        }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(.secondary)
-                        .help("彻底删除")
-                    }
-                    .padding(.vertical, 3)
+                    SwipeContainer(
+                        content: AnyView(
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(item.title).font(.system(size: 11)).lineLimit(1)
+                                Text(store.projectName(item.projectId))
+                                    .font(.system(size: 9))
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        ),
+                        onSwipeRight: SwipeAction(
+                            title: "恢复", systemImage: "arrow.uturn.backward", color: .green
+                        ) { store.untrash(item.id) },
+                        onSwipeLeft: SwipeAction(
+                            title: "删除", systemImage: "trash", color: .red
+                        ) { store.purge(item.id) }
+                    )
+                    .frame(height: 34)
                 }
                 Divider()
                 Button("清空回收站") { store.emptyTrash() }
