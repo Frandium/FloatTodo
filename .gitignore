@@ -1,0 +1,11 @@
+# macOS 系统文件
+.DS_Store
+
+# SwiftPM 构建缓存（220M，可随时重建）
+FloatTodo/.build/
+
+# 编译产物：由 build.sh 从源码生成，回退源码后重新 build 即可复现
+FloatTodo/dist/
+
+# WorkBuddy 项目数据（会话记录/记忆），不属于源码
+.workbuddy/
