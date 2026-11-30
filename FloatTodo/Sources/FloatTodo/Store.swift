@@ -48,6 +48,10 @@ final class TodoStore: ObservableObject {
         if !data.projects.contains(where: { $0.isDefault }) {
             data.projects.append(AppData.defaultProject)
         }
+        // 已移除回收站概念：旧数据里被丢进回收站的事项直接放回列表，避免隐藏丢失
+        for i in data.items.indices where data.items[i].trashedAt != nil {
+            data.items[i].trashedAt = nil
+        }
         return data
     }
 
@@ -154,10 +158,7 @@ final class TodoStore: ObservableObject {
         guard let project = data.projects.first(where: { $0.id == id }), !project.isDefault else { return }
         mutate {
             data.projects.removeAll { $0.id == id }
-            let now = Date()
-            for i in data.items.indices where data.items[i].projectId == id {
-                data.items[i].trashedAt = now
-            }
+            data.items.removeAll { $0.projectId == id }
             if data.projects.isEmpty { data.projects.append(Project(name: "Inbox")) }
         }
     }
@@ -205,24 +206,8 @@ final class TodoStore: ObservableObject {
         }
     }
 
-    func trash(_ id: UUID) {
-        mutate {
-            if let i = data.items.firstIndex(where: { $0.id == id }) { data.items[i].trashedAt = Date() }
-        }
-    }
-
-    func untrash(_ id: UUID) {
-        mutate {
-            if let i = data.items.firstIndex(where: { $0.id == id }) { data.items[i].trashedAt = nil }
-        }
-    }
-
     func purge(_ id: UUID) {
         mutate { data.items.removeAll { $0.id == id } }
-    }
-
-    func emptyTrash() {
-        mutate { data.items.removeAll { $0.trashedAt != nil } }
     }
 
     // MARK: - 查询
@@ -242,12 +227,6 @@ final class TodoStore: ObservableObject {
         data.items
             .filter { $0.doneAt != nil && $0.trashedAt == nil && (projectId == nil || $0.projectId == projectId) }
             .sorted { ($0.doneAt ?? .distantPast) > ($1.doneAt ?? .distantPast) }
-    }
-
-    func trashedItems() -> [TodoItem] {
-        data.items
-            .filter { $0.trashedAt != nil }
-            .sorted { ($0.trashedAt ?? .distantPast) > ($1.trashedAt ?? .distantPast) }
     }
 
     func activeCount(_ projectId: UUID?) -> Int {

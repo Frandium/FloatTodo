@@ -251,7 +251,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - 悬停状态（含弹层）
 
-    /// 弹层（已完成 / 回收站 / 「…」/ 日期选择）是独立窗口，鼠标移进去时
+    /// 弹层（已完成 / 「…」/ 日期选择）是独立窗口，鼠标移进去时
     /// 主面板会收到 mouseExited。所以判定标准是「鼠标是否落在本 App 任意可见窗口内」，
     /// 而不是「是否只在主面板内」。
     private func mouseInsideAnyAppWindow() -> Bool {

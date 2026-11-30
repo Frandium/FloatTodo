@@ -136,10 +136,10 @@ struct RootView: View {
     @State private var draft = ""
     @State private var draftDue: Date? = nil
     @State private var showDuePicker = false
-    @State private var showTrash = false
     @State private var showMoreMenu = false
     @State private var showDone = false
     @State private var editingChipId: UUID? = nil
+
     @State private var chipEditText = ""
     @State private var colorEditorId: UUID? = nil
     /// 鼠标是否停在面板上（由窗口级 tracking area 驱动）
@@ -151,7 +151,6 @@ struct RootView: View {
 
     private var active: [TodoItem] { store.activeItems(selectedProject) }
     private var done: [TodoItem] { store.completedItems(selectedProject) }
-    private var trashed: [TodoItem] { store.trashedItems() }
     private var overdueCount: Int { active.filter { isOverdue($0.dueAt) }.count }
 
     /// 输入加号底色：选中项目时跟着项目走，"全部"时用显式黑/白（与「全部」标签反相）
@@ -177,7 +176,7 @@ struct RootView: View {
     /// 弹层是独立窗口，鼠标移进去主面板会收到 mouseExited；
     /// 只要还有弹层开着，就认为仍聚焦在本 App，保持实心。
     private var hasOpenPopover: Bool {
-        showDone || showTrash || showMoreMenu || showDuePicker || colorEditorId != nil
+        showDone || showMoreMenu || showDuePicker || colorEditorId != nil
     }
 
     /// 空闲 + 开启半透明 => 透出屏幕；悬停 / 有弹层 / 关闭该选项 => 实心
@@ -220,9 +219,10 @@ struct RootView: View {
                         ForEach(active) { item in
                             SwipeContainer(
                                 content: AnyView(ItemRow(item: item, store: store)),
+                                resetKey: "active-\(item.id.uuidString)",
                                 onSwipeRight: SwipeAction(
-                                    title: "回收站", systemImage: "trash", color: .orange
-                                ) { store.trash(item.id) },
+                                    title: "完成", systemImage: "checkmark", color: .green
+                                ) { store.toggleDone(item.id) },
                                 onSwipeLeft: SwipeAction(
                                     title: "删除", systemImage: "trash", color: .red
                                 ) { store.purge(item.id) }
@@ -326,8 +326,6 @@ struct RootView: View {
                     Divider().padding(.vertical, 3)
                     Button("撤销上一步") { store.undo(); showMoreMenu = false }
                         .disabled(!store.canUndo)
-                    Button("清空回收站") { store.emptyTrash(); showMoreMenu = false }
-                        .disabled(trashed.isEmpty)
                     Divider().padding(.vertical, 3)
                     Button("在 Finder 中显示数据文件") { onRevealData(); showMoreMenu = false }
                     Button("导出备份…") { onExport(); showMoreMenu = false }
@@ -544,13 +542,6 @@ struct RootView: View {
                 CompletedView(store: store, projectId: selectedProject)
             }
 
-            Button { showTrash.toggle() } label: {
-                Label("回收站 \(trashed.count)", systemImage: "trash")
-            }
-            .help(trashed.isEmpty ? "删掉的事会先待在这里" : "恢复或彻底删除")
-            .popover(isPresented: $showTrash, arrowEdge: .bottom) {
-                TrashView(store: store)
-            }
         }
         .font(.system(size: 11))
         .foregroundStyle(.secondary)
@@ -656,7 +647,7 @@ private struct ChipEditor: View {
             }
             .buttonStyle(.plain)
             .foregroundStyle(.secondary)
-            .help("删除项目，其下事项移入回收站（可撤销）")
+            .help("删除项目，其下事项一并删除（可撤销）")
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 4)
@@ -999,12 +990,12 @@ struct ItemRow: View {
             }
 
             if hovered {
-                Button { store.trash(item.id) } label: {
+                Button { store.purge(item.id) } label: {
                     Image(systemName: "trash").font(.system(size: 10))
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
-                .help("移到回收站（可恢复）")
+                .help("彻底删除（可撤销）")
             }
         }
         .padding(.horizontal, 8)
@@ -1022,7 +1013,7 @@ struct ItemRow: View {
                 }
             }
             Divider()
-            Button("删除", role: .destructive) { store.trash(item.id) }
+            Button("彻底删除", role: .destructive) { store.purge(item.id) }
         }
     }
 
@@ -1152,6 +1143,7 @@ struct CompletedView: View {
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                         ),
+                        resetKey: "done-\(item.id.uuidString)",
                         onSwipeRight: SwipeAction(
                             title: "删除", systemImage: "trash", color: .red
                         ) { store.purge(item.id) },
@@ -1168,53 +1160,3 @@ struct CompletedView: View {
     }
 }
 
-struct TrashView: View {
-    @ObservedObject var store: TodoStore
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("回收站").font(.system(size: 12, weight: .semibold))
-                Spacer()
-                Text("\(store.trashedItems().count) 项")
-                    .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
-            }
-            Divider()
-            if store.trashedItems().isEmpty {
-                Text("回收站为空。")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .padding(.vertical, 8)
-            } else {
-                ForEach(store.trashedItems()) { item in
-                    SwipeContainer(
-                        content: AnyView(
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(item.title).font(.system(size: 11)).lineLimit(1)
-                                Text(store.projectName(item.projectId))
-                                    .font(.system(size: 9))
-                                    .foregroundStyle(.tertiary)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        ),
-                        onSwipeRight: SwipeAction(
-                            title: "恢复", systemImage: "arrow.uturn.backward", color: .green
-                        ) { store.untrash(item.id) },
-                        onSwipeLeft: SwipeAction(
-                            title: "删除", systemImage: "trash", color: .red
-                        ) { store.purge(item.id) }
-                    )
-                    .frame(height: 34)
-                }
-                Divider()
-                Button("清空回收站") { store.emptyTrash() }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(Theme.danger)
-                    .font(.system(size: 10))
-            }
-        }
-        .padding(12)
-        .frame(width: 250)
-    }
-}

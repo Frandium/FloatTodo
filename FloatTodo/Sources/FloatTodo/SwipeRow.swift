@@ -48,12 +48,30 @@ final class SwipeHostScrollView: NSScrollView {
     /// 只在首次 layout 设一次不够，要在每次 layout 都强制居中直到用户真的滑动过。
     override func layout() {
         super.layout()
+        centerIfNeeded()
+    }
+
+    /// 视图被放进窗口（新建或从弹层恢复）时强制归位，避免沿用上一次滑到底的偏移
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil { resetToCenter() }
+    }
+
+    private func centerIfNeeded() {
         guard !userEngaged, !isCentering, contentView.bounds.width > 0 else { return }
         if abs(contentView.bounds.origin.x - swipeZoneWidth) > 0.5 {
             isCentering = true
             contentView.bounds.origin.x = swipeZoneWidth
             isCentering = false
         }
+    }
+
+    /// 回到中间并清除「用户已划过」标记
+    func resetToCenter() {
+        userEngaged = false
+        isCentering = true
+        contentView.bounds.origin.x = swipeZoneWidth
+        isCentering = false
     }
 
     func markUserEngaged() { userEngaged = true }
@@ -67,12 +85,13 @@ final class SwipeHostScrollView: NSScrollView {
 }
 
 /// 把行内容包进横向滑动容器：中间是 content，左右各一个动作区。
-/// 手指往右滑露出左侧动作，往左滑露出右侧动作；必须滑到边缘才触发，否则弹回中间。
+/// 语义按「item 内容移动方向」：item 往右动露出左侧动作区，往左动露出右侧动作区；
+/// 必须滑到边缘才触发，否则弹回中间。
 struct SwipeContainer: NSViewRepresentable {
     let content: AnyView
-    /// 手指往右滑时露出（左侧动作区）
+    /// 行身份（item.id），变化时强制归位居中，防止恢复/复用后露出动作区
+    let resetKey: String
     let onSwipeRight: SwipeAction
-    /// 手指往左滑时露出（右侧动作区）
     let onSwipeLeft: SwipeAction
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -104,6 +123,7 @@ struct SwipeContainer: NSViewRepresentable {
             hosting.widthAnchor.constraint(equalTo: doc.widthAnchor),
         ])
 
+        context.coordinator.resetKey = resetKey
         context.coordinator.configure(scroll: scroll, hosting: hosting,
                                       left: onSwipeRight.action, right: onSwipeLeft.action)
         return scroll
@@ -114,6 +134,10 @@ struct SwipeContainer: NSViewRepresentable {
         context.coordinator.hosting?.rootView = buildRoot(in: self)
         context.coordinator.leftAction = onSwipeRight.action
         context.coordinator.rightAction = onSwipeLeft.action
+        if context.coordinator.resetKey != resetKey {
+            context.coordinator.resetKey = resetKey
+            scroll.resetToCenter()
+        }
     }
 
     private func buildRoot(in container: SwipeContainer) -> AnyView {
@@ -132,9 +156,10 @@ struct SwipeContainer: NSViewRepresentable {
     final class Coordinator: NSObject {
         weak var scroll: SwipeHostScrollView?
         weak var hosting: NSHostingView<AnyView>?
-        /// 手指往右滑（露出左区）
+        var resetKey = ""
+        /// item 往右动（露出左区）
         var leftAction: (() -> Void)?
-        /// 手指往左滑（露出右区）
+        /// item 往左动（露出右区）
         var rightAction: (() -> Void)?
         private var endObserver: NSObjectProtocol?
 
@@ -154,8 +179,11 @@ struct SwipeContainer: NSViewRepresentable {
             guard let scroll else { return }
             let x = scroll.contentView.bounds.origin.x
             if x <= swipeCommitInset {
+                // 先归位再执行动作：即使视图被复用也不会露出动作区
+                scroll.resetToCenter()
                 leftAction?()
             } else if x >= swipeZoneWidth * 2 - swipeCommitInset {
+                scroll.resetToCenter()
                 rightAction?()
             } else {
                 NSAnimationContext.runAnimationGroup { ctx in

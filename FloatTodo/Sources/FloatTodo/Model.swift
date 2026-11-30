@@ -4,7 +4,7 @@ import Foundation
 //
 // 约定：
 //   doneAt    != nil  -> 已完成（点掉），清空即可找回
-//   trashedAt != nil  -> 回收站，可恢复；清空才会真正消失
+//   trashedAt != nil  -> 旧版回收站残留字段；加载时统一清空，仅保留兼容解码
 //   dueAt     == nil  -> 没有 ddl（完全允许缺省）
 //
 // 所有模型都手写 init(from:)，新字段一律 decodeIfPresent + 默认值，
