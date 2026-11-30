@@ -72,13 +72,28 @@ final class SwipeHostScrollView: NSScrollView {
         }
     }
 
-    /// 回到中间并清除「用户已划过」标记
+    /// 清除上一次消失动画留下的所有痕迹。
+    /// LazyVStack 会复用行视图：事项从已完成回到列表时，可能拿到一个
+    /// 刚播完动画的旧视图。若 overlay / alpha=0 / 结束时的偏移没清掉，
+    /// 新事项就会被盖住或完全透明，表现为「空白行」。
     func resetToCenter() {
         userEngaged = false
         isExiting = false
         isCentering = true
         contentView.bounds.origin.x = swipeZoneWidth
         isCentering = false
+        alphaValue = 1
+        for subview in subviews where subview.identifier?.rawValue == Self.wipeOverlayID {
+            subview.removeFromSuperview()
+        }
+    }
+
+    static let wipeOverlayID = "floatTodo.wipeOverlay"
+
+    /// 行视图被复用时可能保留上一次消失动画的痕迹；此时即使 resetKey 没变
+    /// （同一个 item 完成后又恢复），也必须强制归位。
+    var hasExitRemnants: Bool {
+        isExiting || alphaValue < 0.99 || subviews.contains { $0.identifier?.rawValue == Self.wipeOverlayID }
     }
 
     func markUserEngaged() { userEngaged = true }
@@ -147,7 +162,7 @@ struct SwipeContainer: NSViewRepresentable {
         context.coordinator.leftAction = onSwipeRight
         context.coordinator.rightAction = onSwipeLeft
         context.coordinator.exitStyle = exitStyle
-        if context.coordinator.resetKey != resetKey {
+        if context.coordinator.resetKey != resetKey || scroll.hasExitRemnants {
             context.coordinator.resetKey = resetKey
             scroll.resetToCenter()
         }
@@ -244,6 +259,9 @@ struct SwipeContainer: NSViewRepresentable {
             case "wipe":
                 // 色块擦除：动作色从露出的那一侧横向铺满整行
                 let overlay = NSView()
+                overlay.identifier = NSUserInterfaceItemIdentifier(
+                    SwipeHostScrollView.wipeOverlayID
+                )
                 overlay.wantsLayer = true
                 overlay.layer?.backgroundColor = color.cgColor
                 overlay.alphaValue = 0.88
@@ -257,7 +275,10 @@ struct SwipeContainer: NSViewRepresentable {
                     ctx.duration = 0.26
                     ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
                     overlay.animator().frame = full
-                }, completionHandler: finish)
+                }, completionHandler: {
+                    overlay.removeFromSuperview()
+                    finish()
+                })
 
             default:
                 // 顺势滑出（默认）：沿滑动方向继续滑出视野，同时淡出
