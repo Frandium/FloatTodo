@@ -4,7 +4,7 @@ import AppKit
 /// 左右动作区宽度
 private let swipeZoneWidth: CGFloat = 64
 /// 行高
-private let swipeRowHeight: CGFloat = 34
+let swipeRowHeight: CGFloat = 34
 /// 必须滑到距边缘 6pt 内才算「滑到底」，避免误触
 private let swipeCommitInset: CGFloat = 6
 
@@ -50,14 +50,18 @@ final class SwipeHostScrollView: NSScrollView {
     private var userEngaged = false
     private var isCentering = false
     private(set) var isExiting = false
-    /// documentView 由 SwiftUI 内容撑开（长文本 hover 展开时变高），缓存它的高度
-    /// 作为本行 intrinsic 高度，让 SwiftUI 重新给这一行分配空间。
-    private var lastDocHeight: CGFloat = swipeRowHeight
-    weak var docView: NSView?
+
+    /// 行高由 SwiftUI 侧测量文字后显式传入，不从 documentView 反推。
+    /// 反推会形成 scroll 高度 -> doc 高度 -> intrinsic 高度 -> scroll 高度的循环，
+    /// 导致行高跑飞、文字被压成碎片。
+    var rowHeight: CGFloat = swipeRowHeight {
+        didSet {
+            if abs(oldValue - rowHeight) > 0.5 { invalidateIntrinsicContentSize() }
+        }
+    }
 
     override var intrinsicContentSize: NSSize {
-        NSSize(width: NSScrollView.noIntrinsicMetric,
-               height: max(swipeRowHeight, lastDocHeight))
+        NSSize(width: NSScrollView.noIntrinsicMetric, height: rowHeight)
     }
 
     /// 用户没碰过之前，持续把内容保持在中间。
@@ -65,19 +69,7 @@ final class SwipeHostScrollView: NSScrollView {
     /// 只在首次 layout 设一次不够，要在每次 layout 都强制居中直到用户真的滑动过。
     override func layout() {
         super.layout()
-        syncContentHeight()
         centerIfNeeded()
-    }
-
-    /// 内容高度变化（hover 展开长文本）时同步给 intrinsicContentSize。
-    /// 用阈值防止 layout 循环。
-    func syncContentHeight() {
-        guard let docView, docView.frame.height > 0 else { return }
-        let h = ceil(docView.frame.height)
-        if abs(h - lastDocHeight) > 0.5 {
-            lastDocHeight = h
-            invalidateIntrinsicContentSize()
-        }
     }
 
     /// 视图被放进窗口（新建或从弹层恢复）时强制归位，避免沿用上一次滑到底的偏移
@@ -144,6 +136,8 @@ struct SwipeContainer: NSViewRepresentable {
     let exitStyle: String
     /// 事项所属项目的颜色，擦除动画里画在左缘竖条上（身份提示）
     let projectTint: Color
+    /// 行高：由 SwiftUI 侧测量文字后传入（hover 展开时会变高）
+    let rowHeight: CGFloat
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -163,13 +157,14 @@ struct SwipeContainer: NSViewRepresentable {
         doc.translatesAutoresizingMaskIntoConstraints = false
         doc.addSubview(hosting)
         scroll.documentView = doc
-        scroll.docView = doc
+        scroll.rowHeight = rowHeight
 
-        // 高度不再钉死为 34：hosting 由 SwiftUI 内容（文本行数）撑开，
-        // doc 跟随 hosting，scroll 的 intrinsicContentSize 再跟随 doc。
+        // doc 高度钉死在 contentView（= 传入的 rowHeight），hosting 铺满 doc。
+        // 行高是单向传入的确定值，绝不反向读取 doc 高度，避免布局循环。
         NSLayoutConstraint.activate([
             doc.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor,
                                        constant: swipeZoneWidth * 2),
+            doc.heightAnchor.constraint(equalTo: scroll.contentView.heightAnchor),
             hosting.leadingAnchor.constraint(equalTo: doc.leadingAnchor),
             hosting.topAnchor.constraint(equalTo: doc.topAnchor),
             hosting.bottomAnchor.constraint(equalTo: doc.bottomAnchor),
@@ -191,6 +186,7 @@ struct SwipeContainer: NSViewRepresentable {
         context.coordinator.rightAction = onSwipeLeft
         context.coordinator.exitStyle = exitStyle
         context.coordinator.projectTint = appKitColor(projectTint)
+        scroll.rowHeight = rowHeight
         if context.coordinator.resetKey != resetKey || scroll.hasExitRemnants {
             context.coordinator.resetKey = resetKey
             scroll.resetToCenter()
@@ -198,14 +194,15 @@ struct SwipeContainer: NSViewRepresentable {
     }
 
     private func buildRoot(in container: SwipeContainer) -> AnyView {
+        // hosting 宽度已被约束为 doc 宽度（= 可视宽度 + 两侧动作区），
+        // 这里让两个动作区各占固定宽度，中间内容自动吃掉剩余宽度。
+        // 不用 GeometryReader：它没有固有高度，会让宿主的错误高度反馈被放大。
         AnyView(
-            GeometryReader { geo in
-                HStack(spacing: 0) {
-                    SwipeZone(action: container.onSwipeRight)
-                    container.content
-                        .frame(width: max(0, geo.size.width - swipeZoneWidth * 2))
-                    SwipeZone(action: container.onSwipeLeft)
-                }
+            HStack(spacing: 0) {
+                SwipeZone(action: container.onSwipeRight)
+                container.content
+                    .frame(maxWidth: .infinity)
+                SwipeZone(action: container.onSwipeLeft)
             }
         )
     }

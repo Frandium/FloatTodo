@@ -2,6 +2,14 @@ import SwiftUI
 import AppKit
 import Combine
 
+/// 测量事项文字在当前宽度下换行后的理想高度（只作用于标题 Text）
+private struct TextMeasuredHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
 private enum Theme {
     static let accent = Color(red: 0.33, green: 0.42, blue: 0.95)
     static let danger = Color(red: 0.88, green: 0.27, blue: 0.30)
@@ -139,6 +147,8 @@ struct RootView: View {
     @State private var showMoreMenu = false
     @State private var showDone = false
     @State private var editingChipId: UUID? = nil
+    /// 每行事项的实际高度：由 ItemRow 用 GeometryReader 测量文字回写，单向传给滑动容器
+    @State private var rowHeights: [UUID: CGFloat] = [:]
 
     @State private var chipEditText = ""
     @State private var colorEditorId: UUID? = nil
@@ -217,8 +227,16 @@ struct RootView: View {
                     LazyVStack(spacing: 2) {
                         if active.isEmpty { emptyHint }
                         ForEach(active) { item in
+                            let rowH = rowHeights[item.id] ?? swipeRowHeight
                             SwipeContainer(
-                                content: AnyView(ItemRow(item: item, store: store)),
+                                content: AnyView(
+                                    ItemRow(item: item, store: store,
+                                            reportHeight: { h in
+                                                if abs((rowHeights[item.id] ?? swipeRowHeight) - h) > 0.5 {
+                                                    rowHeights[item.id] = h
+                                                }
+                                            })
+                                ),
                                 resetKey: "active-\(item.id.uuidString)",
                                 onSwipeRight: SwipeAction(
                                     title: "完成", systemImage: "checkmark", color: .green
@@ -227,8 +245,10 @@ struct RootView: View {
                                     title: "删除", systemImage: "trash", color: .red
                                 ) { store.purge(item.id) },
                                 exitStyle: store.data.settings.swipeExitStyle,
-                                projectTint: projectColor(item.projectId, store: store)
+                                projectTint: projectColor(item.projectId, store: store),
+                                rowHeight: rowH
                             )
+                            .frame(height: rowH)
                         }
                     }
                     .padding(.horizontal, 10)
@@ -935,6 +955,8 @@ private struct ColorEditor: View {
 struct ItemRow: View {
     let item: TodoItem
     @ObservedObject var store: TodoStore
+    /// 把本行实际需要的高度回写给外层，外层再作为确定值传给滑动容器
+    var reportHeight: ((CGFloat) -> Void)? = nil
 
     @State private var hovered = false
     @State private var editing = false
@@ -983,6 +1005,16 @@ struct ItemRow: View {
                     .lineLimit(hovered ? nil : 2)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    // 测量文字实际占用高度（GeometryReader 只读、不参与布局，不会反馈）
+                    .background(GeometryReader { probe in
+                        Color.clear
+                            .preference(key: TextMeasuredHeightKey.self,
+                                        value: probe.size.height)
+                    })
+                    .onPreferenceChange(TextMeasuredHeightKey.self) { h in
+                        // 行内上下各 5pt padding + 2pt 余量
+                        reportHeight?(max(swipeRowHeight, ceil(h) + 12))
+                    }
                     .onTapGesture(count: 2) { beginEdit() }
             }
 
@@ -1169,9 +1201,10 @@ struct CompletedView: View {
                             title: "回列表", systemImage: "arrow.uturn.backward", color: .green
                         ) { store.toggleDone(item.id) },
                         exitStyle: store.data.settings.swipeExitStyle,
-                        projectTint: projectColor(item.projectId, store: store)
+                        projectTint: projectColor(item.projectId, store: store),
+                        rowHeight: swipeRowHeight
                     )
-                    .frame(height: 34)
+                    .frame(height: swipeRowHeight)
                 }
             }
         }
