@@ -979,7 +979,9 @@ struct ItemRow: View {
                     .font(.system(size: 13))
                     .foregroundStyle(completing ? Color.secondary : Color.primary)
                     .strikethrough(completing)
-                    .lineLimit(2)
+                    // 悬停时放开行数限制，在窗口宽度内换行完整展示；移开恢复 2 行
+                    .lineLimit(hovered ? nil : 2)
+                    .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .onTapGesture(count: 2) { beginEdit() }
             }

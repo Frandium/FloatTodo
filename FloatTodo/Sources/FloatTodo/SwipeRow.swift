@@ -50,9 +50,14 @@ final class SwipeHostScrollView: NSScrollView {
     private var userEngaged = false
     private var isCentering = false
     private(set) var isExiting = false
+    /// documentView 由 SwiftUI 内容撑开（长文本 hover 展开时变高），缓存它的高度
+    /// 作为本行 intrinsic 高度，让 SwiftUI 重新给这一行分配空间。
+    private var lastDocHeight: CGFloat = swipeRowHeight
+    weak var docView: NSView?
 
     override var intrinsicContentSize: NSSize {
-        NSSize(width: NSScrollView.noIntrinsicMetric, height: swipeRowHeight)
+        NSSize(width: NSScrollView.noIntrinsicMetric,
+               height: max(swipeRowHeight, lastDocHeight))
     }
 
     /// 用户没碰过之前，持续把内容保持在中间。
@@ -60,7 +65,19 @@ final class SwipeHostScrollView: NSScrollView {
     /// 只在首次 layout 设一次不够，要在每次 layout 都强制居中直到用户真的滑动过。
     override func layout() {
         super.layout()
+        syncContentHeight()
         centerIfNeeded()
+    }
+
+    /// 内容高度变化（hover 展开长文本）时同步给 intrinsicContentSize。
+    /// 用阈值防止 layout 循环。
+    func syncContentHeight() {
+        guard let docView, docView.frame.height > 0 else { return }
+        let h = ceil(docView.frame.height)
+        if abs(h - lastDocHeight) > 0.5 {
+            lastDocHeight = h
+            invalidateIntrinsicContentSize()
+        }
     }
 
     /// 视图被放进窗口（新建或从弹层恢复）时强制归位，避免沿用上一次滑到底的偏移
@@ -146,11 +163,13 @@ struct SwipeContainer: NSViewRepresentable {
         doc.translatesAutoresizingMaskIntoConstraints = false
         doc.addSubview(hosting)
         scroll.documentView = doc
+        scroll.docView = doc
 
+        // 高度不再钉死为 34：hosting 由 SwiftUI 内容（文本行数）撑开，
+        // doc 跟随 hosting，scroll 的 intrinsicContentSize 再跟随 doc。
         NSLayoutConstraint.activate([
             doc.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor,
                                        constant: swipeZoneWidth * 2),
-            doc.heightAnchor.constraint(equalTo: scroll.contentView.heightAnchor),
             hosting.leadingAnchor.constraint(equalTo: doc.leadingAnchor),
             hosting.topAnchor.constraint(equalTo: doc.topAnchor),
             hosting.bottomAnchor.constraint(equalTo: doc.bottomAnchor),
